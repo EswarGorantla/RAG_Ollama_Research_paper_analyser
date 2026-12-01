@@ -1,4 +1,3 @@
-import re
 from src.reranker import Reranker
 
 
@@ -39,13 +38,27 @@ class ContextualCompressor:
         self.reranker = reranker or Reranker()
         self.max_sentences = max_sentences_per_chunk
 
-    def compress(self, query: str, chunks: list[dict]) -> list[dict]:
+    @property
+    def max_sentences_per_chunk(self) -> int:
+        return self.max_sentences
+
+    @max_sentences_per_chunk.setter
+    def max_sentences_per_chunk(self, value: int) -> None:
+        self.max_sentences = value
+
+    def compress(
+        self,
+        query: str,
+        chunks: list[dict],
+        max_sentences: int | None = None,
+    ) -> list[dict]:
         """
         Compresses a list of candidate chunks with a single batched cross-encoder inference call.
 
         Args:
             query (str): The search question.
             chunks (list[dict]): Candidate chunks to compress.
+            max_sentences (int, optional): Override max sentences kept per chunk.
 
         Returns:
             list[dict]: Compressed chunks with 'compressed_text' and character metrics.
@@ -53,18 +66,19 @@ class ContextualCompressor:
         if not chunks:
             return []
 
+        limit = max_sentences if max_sentences is not None else self.max_sentences
+
         # 1. Parse sentences for all chunks and collect needed pairs
         chunk_sentences = []
         all_pairs = []
-        pair_to_chunk_map = []  # tracks which chunk and sentence index each pair belongs to
+        pair_to_chunk_map = []
 
         for chunk_idx, chunk in enumerate(chunks):
             text = chunk.get("text", "")
             sentences = split_into_sentences(text)
             chunk_sentences.append(sentences)
 
-            # Only score sentences if chunk exceeds max_sentences
-            if len(sentences) > self.max_sentences:
+            if len(sentences) > limit:
                 for sent_idx, sent in enumerate(sentences):
                     all_pairs.append([query, sent])
                     pair_to_chunk_map.append((chunk_idx, sent_idx))
@@ -82,7 +96,7 @@ class ContextualCompressor:
             text = chunk.get("text", "")
             sentences = chunk_sentences[chunk_idx]
 
-            if len(sentences) <= self.max_sentences:
+            if len(sentences) <= limit:
                 compressed_chunk = chunk.copy()
                 compressed_chunk["compressed_text"] = text
                 compressed_chunk["original_chars"] = len(text)
@@ -91,15 +105,13 @@ class ContextualCompressor:
                 compressed_chunks.append(compressed_chunk)
                 continue
 
-            # Retrieve scores for sentences in this chunk
             scored_sentences = [
                 (sent_idx, sent, all_scores.get((chunk_idx, sent_idx), 0.0))
                 for sent_idx, sent in enumerate(sentences)
             ]
 
-            # Sort descending by score to pick top sentences
             scored_sentences.sort(key=lambda x: x[2], reverse=True)
-            top_selected = scored_sentences[: self.max_sentences]
+            top_selected = scored_sentences[:limit]
 
             # Re-sort back to original chronological order
             top_selected.sort(key=lambda x: x[0])

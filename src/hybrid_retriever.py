@@ -19,6 +19,7 @@ class HybridRetriever:
         semantic_candidates: int = 10,
         bm25_candidates: int = 10,
         rrf_constant: int = 60,
+        paper_filter: str | None = None,
     ) -> list[dict]:
         """
         Executes hybrid retrieval by fusing rankings from dense and sparse search.
@@ -32,15 +33,22 @@ class HybridRetriever:
             semantic_candidates (int): Candidate pool size from ChromaDB.
             bm25_candidates (int): Candidate pool size from BM25.
             rrf_constant (int): Smoothing factor (default 60, standard in IR literature).
+            paper_filter (str, optional): Restrict search to a specific paper_name.
 
         Returns:
             list[dict]: RRF-ranked results with combined scores and citations.
         """
+        filter_dict = {"paper_name": paper_filter} if paper_filter else None
+
         # 1. Fetch dense candidates from ChromaDB
-        dense_results = self.vector_store.similarity_search(query, k=semantic_candidates)
+        dense_results = self.vector_store.similarity_search(
+            query, k=semantic_candidates, filter_dict=filter_dict
+        )
 
         # 2. Fetch sparse candidates from BM25
-        sparse_results = self.bm25.search(query, k=bm25_candidates)
+        sparse_results = self.bm25.search(
+            query, k=bm25_candidates, paper_filter=paper_filter
+        )
 
         # 3. Apply Reciprocal Rank Fusion (RRF)
         rrf_scores: dict[str, float] = {}
@@ -48,14 +56,12 @@ class HybridRetriever:
         dense_ranks: dict[str, int] = {}
         bm25_ranks: dict[str, int] = {}
 
-        # Process dense ranks
         for rank, item in enumerate(dense_results, start=1):
             cid = item["chunk_id"]
             doc_store[cid] = item
             dense_ranks[cid] = rank
             rrf_scores[cid] = rrf_scores.get(cid, 0.0) + (1.0 / (rrf_constant + rank))
 
-        # Process sparse ranks
         for rank, item in enumerate(sparse_results, start=1):
             cid = item["chunk_id"]
             if cid not in doc_store:
@@ -63,7 +69,6 @@ class HybridRetriever:
             bm25_ranks[cid] = rank
             rrf_scores[cid] = rrf_scores.get(cid, 0.0) + (1.0 / (rrf_constant + rank))
 
-        # 4. Sort documents by final fused RRF score
         sorted_cids = sorted(rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True)
 
         final_results = []

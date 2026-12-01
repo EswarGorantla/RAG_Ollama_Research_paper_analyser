@@ -95,11 +95,15 @@ class VectorStoreManager:
         Returns:
             list[dict]: List of retrieved chunks with text, metadata (page, paper_name), and similarity score.
         """
+        total_docs = self.collection.count()
+        if total_docs == 0 or k <= 0:
+            return []
+
         query_vector = self.embedder.embed_query(query)
 
         query_params = {
             "query_embeddings": [query_vector],
-            "n_results": k,
+            "n_results": min(k, total_docs),
         }
         if filter_dict:
             query_params["where"] = filter_dict

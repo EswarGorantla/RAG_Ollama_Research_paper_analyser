@@ -3,6 +3,7 @@ langchain-text-splitters
 sentence-transformers
 chromadb
 rank-bm25
+ollama>=0.4.0
 google-genai
 python-dotenv
-streamlit
+streamlit>=1.57.0
